@@ -40,6 +40,19 @@ type FleetConfig struct {
 	// Mesh joins the hosts with a WireGuard mesh (see MeshConfig); absent or disabled, nothing about one
 	// is planned.
 	Mesh *MeshConfig `yaml:"mesh,omitempty"`
+	// Sites groups the hosts into failure boundaries (docs/sites.md): a site can run, deploy and serve
+	// its own hosts without reaching another. `hosts.<name>.site` names one of these. Phase 0: the
+	// grouping is declared and checked, and no plan or apply behaviour depends on it yet.
+	Sites map[string]SiteConfig `yaml:"sites,omitempty"`
+}
+
+// SiteConfig is one entry of fleet.yml's `sites:`.
+type SiteConfig struct {
+	// MeshCIDR is the block a site's mesh addresses will come from, when the mesh is grouped by site.
+	// Declared and validated now (no overlap with another site or a host's bridge subnet), so a typo
+	// fails when the fleet loads instead of when the site is brought up. Currently one mesh spans the
+	// whole fleet, so it is not yet used to allocate an address.
+	MeshCIDR string `yaml:"mesh_cidr,omitempty"`
 }
 
 // DNSRecordConfig is one record declared in fleet.yml. Name is zone-relative ("@", "*", "inbound");
@@ -306,8 +319,11 @@ type ProxmoxConfig struct {
 type HostConfig struct {
 	Provider string `yaml:"provider"` // "digitalocean", "proxmox", "static"
 	Address  string `yaml:"address"`
-	SSHUser  string `yaml:"ssh_user"`
-	SSHPort  int    `yaml:"ssh_port"`
+	// Site is the entry of fleet.yml's `sites:` this host is a failure boundary with. Empty is allowed
+	// only while `sites:` is absent; a fleet that declares sites requires every host to name one.
+	Site    string `yaml:"site,omitempty"`
+	SSHUser string `yaml:"ssh_user"`
+	SSHPort int    `yaml:"ssh_port"`
 	// IncusRemote is the Incus remote, as the other hosts name it, that reaches this host: a migration to
 	// it (POST /v1/instances/{name}/migrate with target_host) goes to this remote. Optional.
 	IncusRemote string `yaml:"incus_remote,omitempty"`
@@ -659,6 +675,9 @@ func LoadFleetConfig(dir string) (*FleetConfig, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := cfg.ValidateMesh(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := cfg.ValidateSites(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 
